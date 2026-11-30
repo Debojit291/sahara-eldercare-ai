@@ -5,6 +5,9 @@ import numpy as np
 import streamlit as st
 import streamlit.components.v1 as components
 from datetime import date, time
+
+st.set_page_config(page_title="Sahara — Elder Care AI", page_icon="👵", layout="wide")
+
 import database as db
 
 try:
@@ -20,16 +23,12 @@ except ImportError:
     OPENAI_AVAILABLE = False
 
 
-# --- 1. LOAD LOCAL WHISPER MODEL (CACHED) ---
 @st.cache_resource
-def load_whisper_model():
-    # "base" is fast on CPU and handles English + Hindi/Hinglish well
+def load_wisper_model():
     return WhisperModel("base", device="cpu", compute_type="int8")
 
 
-# --- 2. VOICE OUTPUT (BROWSER TEXT-TO-SPEECH FOR SENIORS) ---
 def speak_aloud(text_to_speak):
-    """Uses browser Web Speech API so Sahara speaks gentle reminders out loud."""
     safe_text = text_to_speak.replace('"', "'").replace("\n", " ")
     components.html(
         f"""
@@ -45,24 +44,20 @@ def speak_aloud(text_to_speak):
     )
 
 
-# --- 3. WHISPER TRANSCRIPTION & INTENT ENGINE ---
 def transcribe_audio(audio_bytes):
-    """Transcribes mic WAV audio using Local Whisper (bypassing PyAV) or OpenAI Whisper API."""
     if LOCAL_WHISPER_AVAILABLE:
         try:
-            model = load_whisper_model()
+            model = load_wisper_model()
             audio_bytes.seek(0)
             with wave.open(audio_bytes, "rb") as wf:
                 sample_rate = wf.getframerate()
                 n_channels = wf.getnchannels()
                 raw_frames = wf.readframes(wf.getnframes())
 
-            # Convert 16-bit PCM WAV to float32 mono array expected by Whisper
             audio_np = np.frombuffer(raw_frames, dtype=np.int16).astype(np.float32) / 32768.0
             if n_channels > 1:
                 audio_np = audio_np.reshape(-1, n_channels).mean(axis=1)
 
-            # Resample to 16000 Hz if browser recorded at 44100/48000 Hz
             if sample_rate != 16000:
                 new_len = int(len(audio_np) * 16000 / sample_rate)
                 audio_np = np.interp(
@@ -75,7 +70,7 @@ def transcribe_audio(audio_bytes):
             transcript = " ".join(seg.text for seg in segments).strip()
             return transcript if transcript else None
         except Exception as exc:
-            st.error(f"Local Whisper error: {exc}")
+            st.error(f"Wisper voice transcription error: {exc}")
             return None
 
     if OPENAI_AVAILABLE:
@@ -89,14 +84,13 @@ def transcribe_audio(audio_bytes):
             )
             return transcript.text
         except Exception as exc:
-            st.error(f"OpenAI Whisper error: {exc}")
+            st.error(f"Wisper API transcription error: {exc}")
             return None
 
     return None
 
 
 def process_voice_command(command_text):
-    """Parses English, Hindi, and Hinglish voice commands into Sahara actions."""
     text = command_text.strip()
     lower = text.lower()
 
@@ -108,7 +102,7 @@ def process_voice_command(command_text):
         st.session_state.speak_text = "Emergency alert activated. Calling family and sharing your medical ID."
         return "🚨 EMERGENCY TRIGGERED! Opening SOS screen and alerting family."
 
-    # 2. Confirm Medicine Taken via Voice ("I took my medicine" / "goli kha li" / "taken")
+    # 2. Confirm Medicine Taken
     confirm_keywords = ["i took", "taken", "kha li", "le li", "done"]
     if any(word in lower for word in confirm_keywords):
         pending_meds = [m for m in db.get_medicines() if m[3] != "Taken"]
@@ -119,26 +113,26 @@ def process_voice_command(command_text):
             st.session_state.speak_text = f"Thank you. Marked {med_name} as taken."
             return f"✅ Confirmed! Marked **{med_name}** as Taken."
 
-    # 3. Add Family Contact Detection ("add contact Rohan 9876543210")
+    # 3. Add Family Contact (Supports any single or multi-word name)
     add_contact_match = re.search(
-        r"(?:add|save)\s+(?:family\s+)?(?:contact\s+|member\s+)?([a-zA-Z]+)\s+([\+\d\s\-]{7,15})",
+        r"(?:add|save)\s+(?:family\s+)?(?:contact\s+|member\s+)?([a-zA-Z\s\.]+?)\s*(?:number\s+|phone\s+|is\s+|:|-)?\s*([\+\d][\d\s\-]{6,16})",
         text,
         re.IGNORECASE,
     )
     if add_contact_match:
-        name = add_contact_match.group(1).strip().capitalize()
-        phone = add_contact_match.group(2).strip()
+        name = add_contact_match.group(1).strip().title()
+        phone = re.sub(r"[^\d\+]", "", add_contact_match.group(2))
         db.add_contact(name, phone)
         st.session_state.nav_page = "☎️ Emergency Contacts"
         st.session_state.speak_text = f"Saved {name} to your emergency family contacts."
         return f"☎️ Saved family contact **{name}** (`{phone}`). You can now say *'Sahara, call {name}'*."
 
-    # 4. Call Contact Detection ("Sahara, call Rohan" / "Rohan ko call karo")
-    call_match = re.search(r"(?:call|phone|ring)\s+([a-zA-Z]+)", lower)
+    # 4. Call Contact
+    call_match = re.search(r"(?:call|phone|ring)\s+([a-zA-Z\s\.]+)", lower)
     if not call_match:
-        call_match = re.search(r"([a-zA-Z]+)\s+ko\s+call", lower)
+        call_match = re.search(r"([a-zA-Z\s\.]+?)\s+ko\s+call", lower)
     if call_match:
-        target = call_match.group(1).capitalize()
+        target = call_match.group(1).strip()
         contacts = db.get_contacts()
         for _, name, phone in contacts:
             if target.lower() in name.lower():
@@ -146,9 +140,9 @@ def process_voice_command(command_text):
                 st.session_state.speak_text = f"Calling {name} now."
                 return f"📞 Calling **{name}** at `{phone}`..."
         st.session_state.nav_page = "☎️ Emergency Contacts"
-        return f"'{target}' is not in your contacts yet. Add their name and number below first."
+        return f"'{target.title()}' is not in your contacts yet. Add their name and number below first."
 
-    # 5. Medicine Reminder Detection ("remind me to take BP pill at 8 AM")
+    # 5. Medicine Reminder
     med_keywords = ["pill", "medicine", "tablet", "goli", "dawai", "bp", "sugar", "remind"]
     if any(word in lower for word in med_keywords):
         time_match = re.search(r"(\d{1,2}(?::\d{2})?\s*(?:am|pm|baje))", lower)
@@ -162,7 +156,7 @@ def process_voice_command(command_text):
         st.session_state.speak_text = f"Reminder set for {med_name} at {schedule}."
         return f"💊 Reminder set for **{med_name}** at **{schedule}** (Stock: 10 pills)."
 
-    # 6. Doctor Appointment Detection
+    # 6. Doctor Appointment
     appt_keywords = ["doctor", "dr.", "dr ", "appointment", "clinic", "hospital", "test"]
     if any(word in lower for word in appt_keywords):
         clinic_match = re.search(r"(?:at|in)\s+([a-zA-Z0-9\s]+?)(?:\s+for|\s+on|$)", text, re.IGNORECASE)
@@ -172,14 +166,14 @@ def process_voice_command(command_text):
             date=date.today().isoformat(),
             time="10:00 AM",
             clinic=clinic,
-            notes="Booked via Sahara Voice Assistant"
+            notes="Booked via Sahara Wisper Voice Assistant"
         )
         st.session_state.nav_page = "📅 Doctor Appointments"
         st.session_state.speak_text = f"Appointment scheduled at {clinic}."
         return f"📅 Scheduled appointment: **{text}** at **{clinic}**."
 
     return (
-        f"Heard: *\"{text}\"*. Try saying: *'Add contact Rohan 9876543210'*, "
+        f"Heard: *\"{text}\"*. Try saying: *'Add contact Priya 9876543210'*, "
         f"*'Remind me to take BP pill at 8 AM'*, *'I took my medicine'*, or *'Sahara, SOS'*."
     )
 
@@ -188,12 +182,10 @@ def safe_phone_link(phone_number):
     return str(phone_number).replace(" ", "").replace("-", "")
 
 
-# --- 4. PAGE RENDERER ---
 def render_page(page):
     if st.session_state.get("speak_text"):
         speak_aloud(st.session_state.pop("speak_text"))
 
-    # --- LIVE MEDICINE REMINDER BANNER ---
     pending_medicines = [m for m in db.get_medicines() if m[3] != "Taken"]
     if pending_medicines:
         next_med = pending_medicines[0]
@@ -220,26 +212,25 @@ def render_page(page):
                 family_names = ", ".join([c[1] for c in contacts]) if contacts else "Family Caregiver"
                 st.error(f"🚨 **Unconfirmed after 15 mins!** Family alert sent to **{family_names}** for missed dose: **{med_name}**.")
 
-    # --- WHISPER VOICE ASSISTANT BAR ---
     with st.container(border=True):
-        st.subheader("🎙️ Sahara Whisper Voice Companion (English / Hindi / Hinglish)")
+        st.subheader("🎙️ Sahara Wisper Voice Companion (English / Hindi / Hinglish)")
         col_mic, col_text = st.columns([1, 2])
         with col_mic:
             audio_val = st.audio_input("Tap mic & speak")
             if audio_val and audio_val != st.session_state.get("last_audio"):
                 st.session_state.last_audio = audio_val
-                with st.spinner("Whisper transcribing..."):
+                with st.spinner("Wisper transcribing..."):
                     transcript = transcribe_audio(audio_val)
                 if transcript:
-                    st.session_state.voice_feedback = f"🎙️ Whisper heard: *\"{transcript}\"* → {process_voice_command(transcript)}"
+                    st.session_state.voice_feedback = f"🎙️ Wisper heard: *\"{transcript}\"* → {process_voice_command(transcript)}"
                     st.rerun()
                 elif not LOCAL_WHISPER_AVAILABLE and not OPENAI_AVAILABLE:
-                    st.info("Run `pip install faster-whisper` in terminal to enable Whisper voice transcription.")
+                    st.info("Run `pip install faster-whisper` in terminal to enable Wisper voice transcription.")
         with col_text:
             with st.form("voice_sim_form", clear_on_submit=True):
                 spoken_cmd = st.text_input(
                     "Or type a voice command:",
-                    placeholder="e.g., Remind me to take BP pill at 8 AM  OR  I took my medicine"
+                    placeholder="e.g., Add contact Priya 9876543210  OR  Remind me to take BP pill at 8 AM"
                 )
                 c_btn1, c_btn2 = st.columns([1, 1])
                 run_cmd = c_btn1.form_submit_button("🗣️ Run Command", type="primary")
@@ -257,11 +248,10 @@ def render_page(page):
 
     st.divider()
 
-    # --- PAGE 1: EMERGENCY CONTACTS ---
     if page == "☎️ Emergency Contacts":
         st.header("☎️ Family & Emergency Contacts")
         with st.form("add_contact_form", clear_on_submit=True):
-            contact_name = st.text_input("Family Member / Contact Name", placeholder="e.g., Rohan (Son)")
+            contact_name = st.text_input("Family Member / Contact Name", placeholder="e.g., Priya (Daughter)")
             phone = st.text_input("Phone Number", placeholder="e.g., +91 98765 43210")
             submitted = st.form_submit_button("💾 Save Family Contact", type="primary")
         if submitted:
@@ -288,7 +278,6 @@ def render_page(page):
                         db.delete_contact(contact_id)
                         st.rerun()
 
-    # --- PAGE 2: MEDICINE MANAGER & REMINDERS ---
     elif page == "💊 Medicine Manager":
         st.header("💊 Medicine Manager & Smart Reminders")
         with st.form("add_med_form", clear_on_submit=True):
@@ -342,7 +331,6 @@ def render_page(page):
                         st.session_state.escalated_meds.discard(med_id)
                         st.rerun()
 
-    # --- PAGE 3: DOCTOR APPOINTMENTS ---
     elif page == "📅 Doctor Appointments":
         st.header("📅 Doctor Appointments & Symptom Notes")
         with st.form("add_appointment_form", clear_on_submit=True):
@@ -382,7 +370,6 @@ def render_page(page):
                     db.delete_appointment(appt_id)
                     st.rerun()
 
-    # --- PAGE 4: CAREGIVER DASHBOARD ---
     elif page == "👨‍👩‍👧 Caregiver Dashboard":
         st.header("👨‍👩‍👧 Live Family Caregiver Dashboard")
         medicines = db.get_medicines()
@@ -425,7 +412,6 @@ def render_page(page):
         else:
             st.info("No appointments added yet.")
 
-    # --- PAGE 5: EMERGENCY SOS ---
     elif page == "🚨 Emergency SOS":
         st.header("🚨 One-Phrase Emergency SOS")
         contacts = db.get_contacts()
@@ -462,9 +448,6 @@ def render_page(page):
             st.warning("No family contacts added yet. Go to Emergency Contacts to add one.")
 
 
-# --- 5. APP CONFIGURATION & SENIOR-FRIENDLY HIGH-CONTRAST THEME ---
-st.set_page_config(page_title="Sahara — Elder Care AI", page_icon="👵", layout="wide")
-
 st.markdown("""
 <style>
     html, body, [class*="css"] {
@@ -491,7 +474,7 @@ if "escalated_meds" not in st.session_state:
     st.session_state.escalated_meds = set()
 
 st.sidebar.title("👵 Sahara Elder Care")
-st.sidebar.caption("Whisper Voice-First Care Companion")
+st.sidebar.caption("Wisper Voice-First Care Companion")
 
 selected_page = st.sidebar.radio(
     "Navigation",
