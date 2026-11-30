@@ -11,10 +11,10 @@ st.set_page_config(page_title="Sahara — Elder Care AI", page_icon="👵", layo
 import database as db
 
 try:
-    from faster_whisper import WhisperModel
-    LOCAL_WHISPER_AVAILABLE = True
+    from faster_whisper import WhisperModel as WisperModel
+    LOCAL_WISPER_AVAILABLE = True
 except ImportError:
-    LOCAL_WHISPER_AVAILABLE = False
+    LOCAL_WISPER_AVAILABLE = False
 
 try:
     from openai import OpenAI
@@ -25,7 +25,7 @@ except ImportError:
 
 @st.cache_resource
 def load_wisper_model():
-    return WhisperModel("base", device="cpu", compute_type="int8")
+    return WisperModel("base", device="cpu", compute_type="int8")
 
 
 def speak_aloud(text_to_speak):
@@ -45,7 +45,7 @@ def speak_aloud(text_to_speak):
 
 
 def transcribe_audio(audio_bytes):
-    if LOCAL_WHISPER_AVAILABLE:
+    if LOCAL_WISPER_AVAILABLE:
         try:
             model = load_wisper_model()
             audio_bytes.seek(0)
@@ -224,7 +224,7 @@ def render_page(page):
                 if transcript:
                     st.session_state.voice_feedback = f"🎙️ Wisper heard: *\"{transcript}\"* → {process_voice_command(transcript)}"
                     st.rerun()
-                elif not LOCAL_WHISPER_AVAILABLE and not OPENAI_AVAILABLE:
+                elif not LOCAL_WISPER_AVAILABLE and not OPENAI_AVAILABLE:
                     st.info("Run `pip install faster-whisper` in terminal to enable Wisper voice transcription.")
         with col_text:
             with st.form("voice_sim_form", clear_on_submit=True):
