@@ -11,10 +11,10 @@ st.set_page_config(page_title="Sahara — Elder Care AI", page_icon="👵", layo
 import database as db
 
 try:
-    from faster_whisper import WhisperModel as WisperModel
-    LOCAL_WISPER_AVAILABLE = True
+    from faster_whispr import WisprModel as WisprModel
+    LOCAL_WISPR_AVAILABLE = True
 except ImportError:
-    LOCAL_WISPER_AVAILABLE = False
+    LOCAL_WISPR_AVAILABLE = False
 
 try:
     from openai import OpenAI
@@ -23,9 +23,25 @@ except ImportError:
     OPENAI_AVAILABLE = False
 
 
-@st.cache_resource
-def load_wisper_model():
-    return WisperModel("base", device="cpu", compute_type="int8")
+@st.cache_resource(show_spinner="Loading the local Wispr voice model...")
+def load_wispr_model():
+    """Load and cache the local Wispr model for reuse across requests."""
+    if not LOCAL_WISPR_AVAILABLE:
+        raise RuntimeError(
+            "Local Wispr transcription is unavailable. Install the required package "
+            "or configure the OpenAI API fallback."
+        )
+
+    model_name = os.getenv("SAHARA_WISPR_MODEL", "base")
+    device = os.getenv("SAHARA_WISPR_DEVICE", "cpu")
+    compute_type = os.getenv("SAHARA_WISPR_COMPUTE_TYPE", "int8")
+
+    try:
+        return WisprModel(model_name, device=device, compute_type=compute_type)
+    except Exception as exc:
+        raise RuntimeError(
+            f"Could not load the Wispr model '{model_name}' on {device}: {exc}"
+        ) from exc
 
 
 def speak_aloud(text_to_speak):
@@ -45,9 +61,9 @@ def speak_aloud(text_to_speak):
 
 
 def transcribe_audio(audio_bytes):
-    if LOCAL_WISPER_AVAILABLE:
+    if LOCAL_WISPR_AVAILABLE:
         try:
-            model = load_wisper_model()
+            model = load_wispr_model()
             audio_bytes.seek(0)
             with wave.open(audio_bytes, "rb") as wf:
                 sample_rate = wf.getframerate()
@@ -70,7 +86,7 @@ def transcribe_audio(audio_bytes):
             transcript = " ".join(seg.text for seg in segments).strip()
             return transcript if transcript else None
         except Exception as exc:
-            st.error(f"Wisper voice transcription error: {exc}")
+            st.error(f"Wispr voice transcription error: {exc}")
             return None
 
     if OPENAI_AVAILABLE:
@@ -84,7 +100,7 @@ def transcribe_audio(audio_bytes):
             )
             return transcript.text
         except Exception as exc:
-            st.error(f"Wisper API transcription error: {exc}")
+            st.error(f"Wispr API transcription error: {exc}")
             return None
 
     return None
@@ -166,7 +182,7 @@ def process_voice_command(command_text):
             date=date.today().isoformat(),
             time="10:00 AM",
             clinic=clinic,
-            notes="Booked via Sahara Wisper Voice Assistant"
+            notes="Booked via Sahara Wispr Voice Assistant"
         )
         st.session_state.nav_page = "📅 Doctor Appointments"
         st.session_state.speak_text = f"Appointment scheduled at {clinic}."
@@ -213,19 +229,19 @@ def render_page(page):
                 st.error(f"🚨 **Unconfirmed after 15 mins!** Family alert sent to **{family_names}** for missed dose: **{med_name}**.")
 
     with st.container(border=True):
-        st.subheader("🎙️ Sahara Wisper Voice Companion (English / Hindi / Hinglish)")
+        st.subheader("🎙️ Sahara Wispr Voice Companion (English / Hindi / Hinglish)")
         col_mic, col_text = st.columns([1, 2])
         with col_mic:
             audio_val = st.audio_input("Tap mic & speak")
             if audio_val and audio_val != st.session_state.get("last_audio"):
                 st.session_state.last_audio = audio_val
-                with st.spinner("Wisper transcribing..."):
+                with st.spinner("Wispr transcribing..."):
                     transcript = transcribe_audio(audio_val)
                 if transcript:
-                    st.session_state.voice_feedback = f"🎙️ Wisper heard: *\"{transcript}\"* → {process_voice_command(transcript)}"
+                    st.session_state.voice_feedback = f"🎙️ Wispr heard: *\"{transcript}\"* → {process_voice_command(transcript)}"
                     st.rerun()
-                elif not LOCAL_WISPER_AVAILABLE and not OPENAI_AVAILABLE:
-                    st.info("Run `pip install faster-whisper` in terminal to enable Wisper voice transcription.")
+                elif not LOCAL_WISPR_AVAILABLE and not OPENAI_AVAILABLE:
+                    st.info("Run `pip install faster-whisper` in terminal to enable Wispr voice transcription.")
         with col_text:
             with st.form("voice_sim_form", clear_on_submit=True):
                 spoken_cmd = st.text_input(
