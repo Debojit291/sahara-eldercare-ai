@@ -474,7 +474,7 @@ if "escalated_meds" not in st.session_state:
     st.session_state.escalated_meds = set()
 
 st.sidebar.title("👵 Sahara Elder Care")
-st.sidebar.caption("Wisper Voice-First Care Companion")
+st.sidebar.caption("Wispr Voice-First Care Companion")
 
 selected_page = st.sidebar.radio(
     "Navigation",
